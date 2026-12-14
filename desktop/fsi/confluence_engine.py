@@ -48,7 +48,7 @@ def score_setup(f: dict, d: int) -> dict:
     momentum = (2 * rsi_ok + 3 * macd_ok + 3 * adx_ok) / 8
     vol = {"TREND": 1.0, "NO_DIRECTION": 0.5, "RANGE": 0.5, "LOW_VOL": 0.2, "VOLATILE": 0.2}.get(f["market_state"], 0.3)
     sp = f["spread_ratio"]
-    spread = 1.0 if sp <= 0.05 else 0.5 if sp <= 0.10 else 0.0
+    spread = 1.0 if sp <= 0.08 else 0.6 if sp <= 0.15 else 0.25 if sp <= 0.25 else 0.0
     eq = (3 * (1.0 if f["confirmed"] else 0.0) + 3 * (1.0 if 0.8 <= f["sl_atr"] <= 2.5 else 0.4 if f["sl_atr"] <= 3.0 else 0.0)
           + 2 * (1.0 if f["zone_position"] else 0.0)) / 8
     rr = f["rr"]

@@ -71,10 +71,17 @@ def parse_forex_symbol(name: str, include_exotics: bool = False) -> Optional[str
     return None
 
 
-_TF = {}
-if mt5 is not None:
-    _TF = {"M1": mt5.TIMEFRAME_M1, "M5": mt5.TIMEFRAME_M5, "M15": mt5.TIMEFRAME_M15, "M30": mt5.TIMEFRAME_M30,
-           "H1": mt5.TIMEFRAME_H1, "H4": mt5.TIMEFRAME_H4, "D1": mt5.TIMEFRAME_D1}
+def _tf(tf: str) -> int:
+    return getattr(mt5, "TIMEFRAME_" + tf)
+
+
+def _as_utc(dt: datetime) -> datetime:
+    """Les heures des bougies MT5 sont l'heure SERVEUR encodee comme un epoch UTC : on passe donc des datetimes UTC explicites
+    (un datetime naif serait interprete avec le fuseau Windows et decalerait toute la requete)."""
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+
+
+MAJORS_FIRST = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURGBP", "EURJPY", "GBPJPY"]
 
 
 class MT5Connector:
@@ -84,6 +91,7 @@ class MT5Connector:
         self._connected = False
         self._last_error = ""
         self._offset: Optional[timedelta] = None  # heure serveur - UTC
+        self._offset_at = 0.0
         self._specs: dict[str, SymbolSpec] = {}
 
     # --- connexion ---------------------------------------------------------
@@ -215,14 +223,14 @@ class MT5Connector:
         with self._lock:
             if not (mt5 and self._connected):
                 return None
-            arr = mt5.copy_rates_from_pos(symbol, _TF[tf], 0, count)
+            arr = mt5.copy_rates_from_pos(symbol, _tf(tf), 0, count)
         return self._to_df(arr)
 
     def rates_range(self, symbol: str, tf: str, start: datetime, end: datetime) -> Optional[pd.DataFrame]:
         with self._lock:
             if not (mt5 and self._connected):
                 return None
-            arr = mt5.copy_rates_range(symbol, _TF[tf], start, end)
+            arr = mt5.copy_rates_range(symbol, _tf(tf), _as_utc(start), _as_utc(end))
         return self._to_df(arr)
 
     def tick(self, symbol: str) -> Optional[dict]:
@@ -230,28 +238,53 @@ class MT5Connector:
             t = mt5.symbol_info_tick(symbol) if mt5 and self._connected else None
         if t is None or t.bid <= 0 or t.ask <= 0:
             return None
-        return {"bid": t.bid, "ask": t.ask, "time": datetime.utcfromtimestamp(t.time)}  # heure serveur (naive)
+        return {"bid": t.bid, "ask": t.ask, "time": datetime.fromtimestamp(t.time, tz=timezone.utc).replace(tzinfo=None)}  # heure serveur (naive)
+
+    def _probe_names(self) -> list[str]:
+        """Symboles de reference les plus liquides (les paires exotiques peuvent ne plus coter de plusieurs minutes)."""
+        if not self._specs:
+            self.symbols()
+        by_pair = {sp.pair: n for n, sp in self._specs.items()}
+        names = [by_pair[p] for p in MAJORS_FIRST if p in by_pair]
+        names += [n for n in self._specs if n not in names]
+        return names[:8]
+
+    def _newest_tick(self) -> Optional[datetime]:
+        ticks = [t["time"] for t in (self.tick(n) for n in self._probe_names()) if t]
+        return max(ticks) if ticks else None
 
     def server_now(self) -> Optional[datetime]:
-        """Heure serveur estimee = dernier tick le plus recent des symboles de reference (None si marche ferme/indisponible)."""
-        best = None
-        for name in list(self._specs)[:6] or []:
-            t = self.tick(name)
-            if t and (best is None or t["time"] > best):
-                best = t["time"]
-        return best
+        """Heure serveur estimee = tick le plus recent des paires de reference (None si aucune cotation)."""
+        return self._newest_tick()
+
+    def _calibrate_offset(self) -> bool:
+        """Mesure l'ecart heure serveur - UTC. N'est valide que si le flux est PROUVE vivant (un tick change pendant la mesure) :
+        un tick fige (week-end) donnerait un ecart faux."""
+        names = self._probe_names()
+        first = {n: self.tick(n) for n in names}
+        for _ in range(5):
+            time.sleep(1.5)
+            for n in names:
+                t, f = self.tick(n), first.get(n)
+                if t and f and t["time"] > f["time"]:
+                    diff = (t["time"] - datetime.utcnow()).total_seconds()
+                    off = round(diff / 1800) * 1800
+                    if -12 * 3600 <= off <= 14 * 3600:
+                        self._offset, self._offset_at = timedelta(seconds=off), time.time()
+                        log.info("Decalage serveur MT5 calibre : UTC%+.1f h", off / 3600)
+                        return True
+        return False
 
     def market_open(self, max_age_min: float = 15.0) -> bool:
-        """Marche considere ouvert si un tick recent existe : on compare au tick le plus recent, pas a l'horloge du PC."""
-        ticks = [t["time"] for t in (self.tick(n) for n in list(self._specs)[:8]) if t]
-        if not ticks:
+        """Marche ouvert si le dernier tick est recent une fois converti en heure serveur (decalage calibre, re-verifie toutes les 6 h)."""
+        newest = self._newest_tick()
+        if newest is None:
             return False
-        newest = max(ticks)
-        if self._offset is None:  # estime l'ecart serveur/UTC arrondi a la demi-heure
-            diff = (newest - datetime.utcnow()).total_seconds()
-            self._offset = timedelta(seconds=round(diff / 1800) * 1800)
-        local_server = datetime.utcnow() + self._offset
-        return (local_server - newest).total_seconds() / 60.0 <= max_age_min
+        if self._offset is None or time.time() - self._offset_at > 6 * 3600:
+            if not self._calibrate_offset() and self._offset is None:
+                return False  # flux fige ou illisible : on ne suppose rien
+        age_min = (datetime.utcnow() + self._offset - newest).total_seconds() / 60.0
+        return -5.0 <= age_min <= max_age_min
 
     def positions(self) -> list[dict]:
         """Positions reelles du compte (LECTURE SEULE) pour distinguer signal virtuel / execution reelle."""

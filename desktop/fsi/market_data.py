@@ -35,7 +35,7 @@ def check_quality(df: Optional[pd.DataFrame], tf: str, server_now: Optional[date
     if not df["time"].is_monotonic_increasing:
         return False, "temps non monotone"
     minutes = TF_MINUTES[tf]
-    if server_now is not None:
+    if server_now is not None and tf in ("M1", "M5"):  # les TF superieurs ont des trous legitimes (week-end, ouverture du lundi)
         age_min = (pd.Timestamp(server_now) - pd.Timestamp(df["time"].iloc[-1])).total_seconds() / 60.0
         # fraicheur : derniere bougie cloturee ne doit pas avoir plus de ~ 2 periodes + marge
         limit = max(2 * minutes + 5, 15) if minutes < 1440 else 3 * 1440

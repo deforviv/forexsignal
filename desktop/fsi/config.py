@@ -28,7 +28,7 @@ class Settings:
     max_signals_per_currency: int = 2
     pending_expiry_hours: float = 6.0
     max_hold_hours: float = 120.0
-    max_spread_atr_ratio: float = 0.15
+    max_spread_atr_ratio: float = 0.25  # JustMarkets Standard : ~1.2 pip sur EURUSD = 15-20 % d'un ATR M15 ; au-dela = spread anormal
     cooldown_hours: float = 3.0
     excluded_symbols: list = field(default_factory=list)
     include_exotics: bool = False

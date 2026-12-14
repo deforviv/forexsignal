@@ -35,13 +35,9 @@ def install_ea(connector) -> tuple[bool, str]:
     editor = next((p for p in candidates if p.exists()), None)
     if editor:
         try:
-            result = subprocess.run(
-                [str(editor), f"/compile:{dest}", f"/log:{dest_dir / 'compile.log'}"],
-                capture_output=True,
-                text=True,
-                timeout=60,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
+            # MetaEditor exige /compile:"chemin" avec guillemets autour du chemin seul : on construit la ligne de commande a la main.
+            cmdline = f'"{editor}" /compile:"{dest}" /log:"{dest_dir / "compile.log"}"'
+            subprocess.run(cmdline, capture_output=True, text=True, timeout=90, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             ex5 = dest.with_suffix(".ex5")
             if ex5.exists():
                 return True, (

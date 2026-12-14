@@ -9,7 +9,7 @@ Principes anti-biais :
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Callable, Optional
 
@@ -103,8 +103,9 @@ def walk_forward(trades: list[dict], n_splits: int = 4, thresholds=(75, 80, 85, 
 
 class Backtester:
     def __init__(self, provider, settings):
-        self.provider, self.s = provider, settings
-        self.analyzer = SignalAnalyzer(settings)
+        self.provider = provider
+        self.s = replace(settings)  # copie : le backtest ne modifie jamais les reglages de l'utilisateur
+        self.analyzer = SignalAnalyzer(self.s)
 
     def load(self, spec: SymbolSpec, p: BTParams) -> Optional[dict]:
         data = {}

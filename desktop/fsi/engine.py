@@ -11,6 +11,7 @@ from typing import Optional
 from .config import Paths, Settings
 from .database import Database, now_iso
 from .market_scanner import MarketScanner
+from .broker import detect_broker
 from .models import Signal
 from .mt5_chart_manager import ChartBridge
 from .mt5_connector import MT5Connector, mt5_available
@@ -165,6 +166,9 @@ def diagnostic(paths: Paths, settings: Settings) -> list[tuple[str, bool, str]]:
     acc = conn.account_info()
     out.append(("Compte (lecture seule)", bool(acc), f"{acc.get('server', '?')} / {acc.get('currency', '?')}" if acc else "indisponible"))
     specs = conn.symbols(settings.include_exotics, settings.excluded_symbols)
+    b = detect_broker(acc, [sp.name for sp in specs])
+    out.append(("Broker détecté", True, f"{b['name']} — serveur {b['server'] or '?'} — {'démo' if b['demo'] else 'réel'} — {b['account_kind']}"
+                                        + (f" (suffixe « {b['suffix']} »)" if b["suffix"] else "")))
     out.append(("Paires Forex détectées", len(specs) > 0, f"{len(specs)} : " + ", ".join(s.name for s in specs[:8]) + ("…" if len(specs) > 8 else "")))
     if specs:
         conn.ensure_visible(specs[0].name)

@@ -40,11 +40,14 @@ class MarketScanner:
         if not self.provider.ensure_connected():
             stats["note"] = "MT5 non connecté"
             return stats
+        specs = self.provider.symbols(self.s.include_exotics, self.s.excluded_symbols)
+        stats["symbols"] = len(specs)
+        if not specs:
+            stats["note"] = "Aucun symbole Forex détecté sur ce compte"
+            return stats
         if not self.provider.market_open():
             stats["note"] = "Marché fermé ou cotations non rafraîchies"
             return stats
-        specs = self.provider.symbols(self.s.include_exotics, self.s.excluded_symbols)
-        stats["symbols"] = len(specs)
         server_now = self.provider.server_now()
         if not specs or server_now is None:
             stats["note"] = "Aucun symbole Forex détecté"

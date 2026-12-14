@@ -23,9 +23,10 @@ pyinstaller --noconfirm --clean ForexSignalIntelligence.spec
 if errorlevel 1 goto :error
 
 echo [5/5] Test de lancement diagnostic de l'executable...
-dist\ForexSignalIntelligence\ForexSignalIntelligence.exe --diagnostic
-rem Code 2 est attendu sur un PC de build sans terminal MT5.
+start /wait "" "dist\ForexSignalIntelligence\ForexSignalIntelligence.exe" --diagnostic --no-dialog
+rem Code 2 est attendu sur un PC de build sans terminal MT5 ; tout code superieur est une erreur.
 if errorlevel 3 goto :error
+if not exist "%USERPROFILE%\Documents\ForexSignalIntelligence\Logs\diagnostic.txt" goto :error
 
 where ISCC.exe >nul 2>nul
 if not errorlevel 1 (

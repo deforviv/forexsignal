@@ -14,6 +14,15 @@ CURRENCIES = {"EUR", "USD", "GBP", "JPY", "CHF", "AUD", "NZD", "CAD", "SEK", "NO
 MAJOR_CURRENCIES = {"EUR", "USD", "GBP", "JPY", "CHF", "AUD", "NZD", "CAD"}
 
 
+def json_default(o: Any):
+    """Convertit les types numpy/pandas en types JSON natifs."""
+    if hasattr(o, "item"):
+        return o.item()
+    if hasattr(o, "isoformat"):
+        return o.isoformat()
+    return str(o)
+
+
 class Status(str, Enum):
     PENDING = "EN ATTENTE"
     ENTRY_REACHED = "ENTRÉE ATTEINTE"
@@ -82,7 +91,7 @@ class Signal:
     def to_row(self) -> dict:
         d = asdict(self)
         for k in ("tps", "timeframes", "strategies", "analysis"):
-            d[k] = json.dumps(d[k], ensure_ascii=False)
+            d[k] = json.dumps(d[k], ensure_ascii=False, default=json_default)
         d["documented"] = int(self.documented)
         return d
 
