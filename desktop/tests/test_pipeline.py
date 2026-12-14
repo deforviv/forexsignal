@@ -173,3 +173,34 @@ def test_capture_failure_marks_signal_incomplete(tmp_path):
     assert shots.capture(sig, "before") is False
     assert not sig.documented and not sig.before_shot
     assert any("ÉCHOUÉE" in t for _, t in db.events(sig.id))
+
+
+def test_pipeline_with_second_resolution_timestamps_like_mt5_on_pandas3(tmp_path):
+    """MetaTrader5 fournit des epoch en secondes : pandas 3 produit alors datetime64[s] (et non [ns])."""
+    fp = FakeProvider(("EURUSD",), n=160000)
+    base_rates = fp.rates
+
+    def rates_s(sym, tf, count):
+        df = base_rates(sym, tf, count).copy()
+        df["time"] = df["time"].astype("datetime64[s]")
+        return df
+
+    fp.rates = rates_s
+    fp.rates_range_orig = fp.rates_range
+
+    def rr(sym, tf, a, b):
+        df = fp.rates_range_orig(sym, tf, a, b).copy()
+        df["time"] = df["time"].astype("datetime64[s]")
+        return df
+
+    fp.rates_range = rr
+    paths, db, s, mon, scanner = make_env(tmp_path, fp)
+    n = 0
+    for cur in range(100000, 159000, 330):
+        fp.cursor = cur
+        n += len(scanner.run_cycle()["new"])
+        mon.check_all()
+    assert n >= 1 and db.count("errors") == 0
+    from fsi.market_data import epoch
+    assert epoch("2025-01-01") == 1735689600
+    assert epoch(__import__("pandas").Timestamp("2025-01-01").as_unit("s")) == 1735689600

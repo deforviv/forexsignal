@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from logging.handlers import RotatingFileHandler
 
 _configured = False
@@ -17,8 +18,9 @@ def setup_logging(log_dir, level=logging.INFO) -> logging.Logger:
     fh = RotatingFileHandler(str(log_dir / "fsi.log"), maxBytes=2_000_000, backupCount=5, encoding="utf-8")
     fh.setFormatter(fmt)
     root.addHandler(fh)
-    sh = logging.StreamHandler()
-    sh.setFormatter(fmt)
-    root.addHandler(sh)
+    if sys.stderr is not None:  # pythonw / exe fenetre : pas de console
+        sh = logging.StreamHandler()
+        sh.setFormatter(fmt)
+        root.addHandler(sh)
     _configured = True
     return root

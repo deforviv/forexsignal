@@ -72,6 +72,8 @@ class FakeProvider:
     def rates(self, symbol, tf, count):
         key = (symbol, tf, self.cursor)
         if key not in self.cache:
+            if len(self.cache) > 16:  # evite l'explosion memoire : on ne garde que le curseur courant
+                self.cache.clear()
             m1 = self._m1(symbol)
             self.cache[key] = resample(m1, tf)
         return self.cache[key].tail(count).reset_index(drop=True)

@@ -30,6 +30,25 @@ Il ne contient aucun appel d’ouverture, modification ou fermeture d’ordre.
 3. Trading algorithmique activé dans MT5 pour permettre l’exécution de l’EA graphique.  
    **L’EA ne contient aucune instruction de trading.**
 
+## Broker : JustMarkets
+
+- Serveurs `JustMarkets-Live*` / `JustMarkets-Demo` reconnus automatiquement (affichés par `--diagnostic`).
+- Comptes Standard / Pro / Raw / Zero : symboles nus (`EURUSD`). Comptes Standard Cent : suffixe `c` (`EURUSDc`) — géré.
+- Heure serveur GMT+2 (GMT+3 en été) : le décalage est calibré sur les ticks réels, jamais supposé.
+- Filtre de spread à 25 % de l'ATR M15 (un spread standard de ~1,2 pip sur EURUSD en représente 15–20 %).
+- Métaux, cryptos, indices et actions du broker sont exclus par défaut.
+- Validez d'abord sur un compte **démo JustMarkets**.
+
+## Installation — paquet portable (ForexSignalIntelligence-Windows-x64.zip)
+
+1. Décompresser le zip dans un dossier permanent, par ex. `C:\ForexSignalIntelligence` (pas dans Téléchargements).
+2. Double-cliquer `ForexSignalIntelligence.exe` (SmartScreen : « Informations complémentaires » puis « Exécuter quand même » — l'exe n'est pas signé).
+3. Exécuter `Diagnostic.bat` pour contrôler MT5, JustMarkets, les paires et l'EA.
+4. `Creer_raccourci_Bureau.bat` crée un raccourci.
+
+Le dossier `runtime` contient Python 3.12 et les bibliothèques ; `app` contient le code. Ne les déplacez pas séparément.
+Le paquet est reconstruit par `python packaging/build_portable.py` (Linux ou Windows).
+
 ## Installation depuis l’exécutable
 
 1. Lancer `ForexSignalIntelligence-Setup.exe`.

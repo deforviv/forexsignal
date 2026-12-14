@@ -49,4 +49,4 @@ def to_server_naive(ts: pd.Timestamp) -> str:
 
 
 def epoch(ts) -> int:
-    return int(pd.Timestamp(ts).value // 10**9)
+    return int(pd.Timestamp(ts).as_unit("ns").value // 10**9)  # independant de la resolution (pandas 3 : secondes)
