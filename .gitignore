@@ -6,6 +6,10 @@ build/
 .vite/
 vite.config.*.timestamp-*
 *.tsbuildinfo
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
 *-debug.log*
 logs/
 *.log

@@ -1,0 +1,7 @@
+# Versions testées par le workflow Windows. MetaTrader5 est disponible uniquement sur Windows x64.
+MetaTrader5==5.0.5120; platform_system == "Windows"
+numpy>=2.0,<3
+pandas>=2.2,<4
+PySide6>=6.8,<7
+psutil>=6,<8
+pyinstaller>=6.11,<7
