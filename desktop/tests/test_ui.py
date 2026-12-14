@@ -1,6 +1,6 @@
 import pytest
 
-pytest.importorskip("PySide6")
+pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)  # absent ou bibliotheques systeme manquantes (CI Linux)
 
 from PySide6.QtWidgets import QApplication
 
