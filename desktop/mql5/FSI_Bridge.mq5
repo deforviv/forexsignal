@@ -4,13 +4,22 @@
 //| N'ouvre, ne modifie et ne ferme AUCUN ordre ni position.         |
 //+------------------------------------------------------------------+
 #property copyright "Forex Signal Intelligence"
-#property version   "1.00"
+#property version   "1.10"
 #property strict
 
 input int    TimerMs = 400;        // frequence de lecture des commandes
 input string Prefix  = "FSI_";     // prefixe de TOUS les objets crees (les objets de l'utilisateur ne sont jamais touches)
 
 datetime g_lastBeat = 0;
+
+// Declarations anticipees (compatibilite de toutes les versions du compilateur MQL5)
+void   Heartbeat();
+void   ProcessCommands();
+void   HandleFile(string fname);
+string DoDraw(string id, string symbol, string tf, string shot, int w, int ht, string &objs[], int nobj);
+string DoClean(string id);
+void   DrawObject(long cid, string id, string line);
+int    DeleteById(long cid, string id);
 
 //+------------------------------------------------------------------+
 int OnInit()
@@ -44,7 +53,7 @@ void Heartbeat()
   {
    int h = FileOpen("FSI\\heartbeat.txt", FILE_WRITE|FILE_TXT|FILE_ANSI|FILE_COMMON|FILE_SHARE_READ|FILE_SHARE_WRITE);
    if(h == INVALID_HANDLE) return;
-   FileWriteString(h, "ok|1.00|" + (string)(long)TimeLocal());
+   FileWriteString(h, "ok|1.10|" + (string)(long)TimeLocal());
    FileClose(h);
   }
 //+------------------------------------------------------------------+
@@ -100,6 +109,7 @@ void HandleFile(string fname)
    if(cmd == "PING")       result = "OK|pong";
    else if(cmd == "DRAW")  result = DoDraw(id, symbol, tf, shot, w, ht, objs, nobj);
    else if(cmd == "CLEAN") result = DoClean(id);
+   Print("FSI_Bridge: ", cmd, " id=", id, " ", symbol, " ", tf, " objets=", nobj, " -> ", result);
    int rh = FileOpen("FSI\\res\\" + rid + ".res", FILE_WRITE|FILE_TXT|FILE_ANSI|FILE_COMMON);
    if(rh != INVALID_HANDLE) { FileWriteString(rh, result); FileClose(rh); }
   }

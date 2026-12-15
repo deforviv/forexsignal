@@ -25,6 +25,12 @@ Le workflow produit aussi `ForexSignalIntelligence-Setup.exe` (artefact *ForexSi
 ### Option C — compiler soi-même
 Voir `desktop/README.md` (`desktop\build_windows.bat`).
 
+## Fonctionnement en continu (v1.1)
+- Plus d'attente de 5 minutes : le moteur enchaîne les analyses (pause de 3 s) et **publie un signal dès que les analyses le valident**. Les confirmations restent basées sur des bougies clôturées.
+- Seuil de publication par défaut : **75/100** (réglable de 65 à 95 dans ⚙). L'en-tête affiche la *meilleure confluence* du moment pour voir que l'analyse tourne même sans signal.
+- Les tracés MT5 sont envoyés pour **chaque** signal, même si les captures sont désactivées. Le bouton **⚙ → Tester les tracés sur MT5** dessine une zone/SL/TP de TEST sur EURUSD M15 pour vérifier l'EA sans attendre un signal.
+- À la première connexion, l'EA `FSI_Bridge` est copié et compilé automatiquement dans MT5. Il reste à le **glisser une fois sur un graphique** et à activer *Algo Trading*.
+
 ## Où sont mes données ?
 `Documents\ForexSignalIntelligence\` : `Database\fsi.db` (+ sauvegardes), `Screenshots\Before|After`, `Signals\Active|Completed`, `Logs\fsi.log`, `settings.json`.
 
@@ -32,8 +38,8 @@ Voir `desktop/README.md` (`desktop\build_windows.bat`).
 | Symptôme | Cause probable | Solution |
 |---|---|---|
 | `MT5 NON CONNECTÉ` | MT5 fermé ou non connecté au broker | Ouvrir MT5, vérifier l'indicateur de connexion en bas à droite |
-| `MT5 CONNECTÉ — EA ABSENT` | FSI_Bridge non attaché | Étape 6 ; vérifier le bouton Algo Trading et l'onglet *Experts* de MT5 |
-| Aucun signal | Normal : seuil 85/100, peu de signaux voulus | Patienter ; le week-end le marché est fermé |
+| `MT5 CONNECTÉ — EA ABSENT` | FSI_Bridge non attaché | Étape 6 + bouton *Tester les tracés* ; vérifier le bouton Algo Trading et l'onglet *Experts* de MT5 |
+| Aucun signal | Normal : peu de signaux voulus (seuil 75/100) | Surveiller « Meilleure confluence » ; baisser le seuil dans ⚙ si besoin ; le week-end le marché est fermé |
 | Écran blanc / erreur au démarrage | Visual C++ Redistributable absent | Installer *VC++ Redistributable 2015-2022 x64* |
 | Captures échouées | EA inactif ou graphique non chargé | `Diagnostic.bat`, puis bouton « Réessayer la capture » dans la fiche |
 

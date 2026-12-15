@@ -21,9 +21,10 @@ def default_home() -> Path:
 @dataclass
 class Settings:
     terminal_path: str = ""  # vide = detection automatique
-    publish_threshold: float = 85.0
+    publish_threshold: float = 75.0
+    settings_version: int = 2
     min_rr: float = 2.0
-    cycle_seconds: int = 300
+    scan_pause_seconds: float = 3.0  # pause entre deux analyses : le moteur tourne en continu, sans attendre 5 minutes
     max_active_signals: int = 5
     max_signals_per_currency: int = 2
     pending_expiry_hours: float = 6.0
@@ -62,6 +63,8 @@ def load_settings(paths: Paths) -> Settings:
     s = Settings()
     try:
         data = json.loads(paths.settings_file.read_text(encoding="utf-8"))
+        if int(data.get("settings_version", 1)) < 2:
+            data.pop("publish_threshold", None)  # ancien seuil 85 devenu inatteignable : on repart du nouveau defaut
         names = {f.name for f in fields(Settings)}
         for k, v in data.items():
             if k in names:

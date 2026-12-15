@@ -24,6 +24,7 @@ class MarketScanner:
     def __init__(self, provider, db: Database, settings, monitor):
         self.provider, self.db, self.s, self.monitor = provider, db, settings, monitor
         self.analyzer = SignalAnalyzer(settings)
+        self._logged: dict = {}  # evite d'ecrire la meme ligne d'analyse a chaque passage continu
 
     def fetch_frames(self, spec: SymbolSpec, server_now: datetime) -> tuple[Optional[dict], str]:
         frames = {}
@@ -59,7 +60,10 @@ class MarketScanner:
             frames, why = self.fetch_frames(spec, server_now)
             if tick is None or frames is None:
                 stats["skipped"] += 1
-                self.db.log_analysis(spec.name, "-", 0, False, f"données: {why if frames is None else 'tick indisponible'}")
+                reason = f"données: {why if frames is None else 'tick indisponible'}"
+                if self._logged.get(spec.name) != ("data", reason):
+                    self._logged[spec.name] = ("data", reason)
+                    self.db.log_analysis(spec.name, "-", 0, False, reason)
                 continue
             jobs.append((spec, frames, tick))
         # Calculs CPU hors du verrou MT5 : l'acces broker est deja termine
@@ -68,11 +72,15 @@ class MarketScanner:
         found: list[Signal] = []
         for spec, res in results:
             stats["analysed"] += 1
-            if res.best_score >= 70 or res.signal:
+            key = (res.best_direction, round(res.best_score), bool(res.signal))
+            if (res.best_score >= 65 or res.signal) and self._logged.get(spec.name) != key:
+                self._logged[spec.name] = key
                 self.db.log_analysis(spec.name, res.best_direction, res.best_score, bool(res.signal), "; ".join(res.reasons)[:300],
                                      {"state": res.market_state})
             if stats["best"] is None or res.best_score > stats["best"][1]:
                 stats["best"] = (spec.name, res.best_score)
+            if res.best_score:
+                stats.setdefault("top", []).append((spec.name, res.best_direction, res.best_score))
             if res.signal:
                 found.append(res.signal)
         for sig in sorted(found, key=lambda s: -s.score):

@@ -1,7 +1,9 @@
 """Fournisseur de donnees SYNTHETIQUES (marche aleatoire a regimes) - uniquement pour tester la plomberie, jamais livre comme donnees de marche."""
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -90,3 +92,29 @@ class FakeProvider:
 
     def server_now(self):
         return pd.Timestamp(self._m1(self.specs[0].name).iloc[-1]["time"]).to_pydatetime()
+
+
+def fake_ea(root: Path, stop, fail=False):
+    """Double de l'EA MQL5 : meme protocole fichier (heartbeat, cmd/*.cmd -> res/*.res, PNG)."""
+    common = root / "common" / "Files" / "FSI"
+    shots = root / "data" / "MQL5" / "Files" / "FSI" / "shots"
+    (common / "cmd").mkdir(parents=True, exist_ok=True)
+    (common / "res").mkdir(parents=True, exist_ok=True)
+    shots.mkdir(parents=True, exist_ok=True)
+    while not stop.is_set():
+        (common / "heartbeat.txt").write_text("ok|1.00|0")
+        for f in (common / "cmd").glob("*.cmd"):
+            kv = dict(line.split("=", 1) for line in f.read_text().splitlines() if "=" in line and not line.startswith("OBJ="))
+            objs = [line for line in f.read_text().splitlines() if line.startswith("OBJ=")]
+            f.unlink()
+            if kv.get("CMD") == "DRAW" and not fail:
+                assert objs and all(len(o[4:].split("|")) == 8 for o in objs)
+                if kv.get("SHOT"):  # le vrai EA ne prend une capture que si SHOT est renseigne
+                    name = Path(kv["SHOT"].replace("\\", "/")).name
+                    (shots / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 6000)
+                (common / "res" / f"{kv['RID']}.res").write_text("OK|" + kv["SHOT"])
+            else:
+                (common / "res" / f"{kv['RID']}.res").write_text("ERR|simule" if kv.get("CMD") == "DRAW" else "OK|pong")
+        time.sleep(0.05)
+
+

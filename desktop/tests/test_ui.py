@@ -26,6 +26,6 @@ def test_main_window_shows_open_and_history_cards_and_detail(tmp_path):
     assert w.pos_list.itemWidget(w.pos_list.item(0)) is not None
     d = SignalDetail(db.get_signal("A-1"), db, e, w)
     assert "EURUSDc" in d.windowTitle()
-    assert SettingsDialog(paths, s, e, w).score.value() == 85
+    assert SettingsDialog(paths, s, e, w).score.value() == 75
     w.timer.stop()
     db.close()

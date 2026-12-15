@@ -71,3 +71,18 @@ def test_frozen_feed_never_calibrates(monkeypatch):
     f.t = int(datetime.now(timezone.utc).timestamp()) - 40 * 3600
     c = make(monkeypatch, f)
     assert c.market_open() is False and c._offset is None
+
+
+def test_ensure_installed_copies_ea_once(tmp_path):
+    from fsi.ea_installer import ensure_installed
+
+    class Conn:
+        def terminal_info(self):
+            return {"data_path": str(tmp_path / "data"), "path": str(tmp_path / "nowhere")}
+
+    ok, msg = ensure_installed(Conn())
+    dest = tmp_path / "data" / "MQL5" / "Experts" / "ForexSignalIntelligence" / "FSI_Bridge.mq5"
+    assert ok and dest.exists() and "compilez" in msg.lower()  # sans MetaEditor : copie + consigne manuelle
+    dest.with_suffix(".ex5").write_bytes(b"x")  # compile
+    ok, msg = ensure_installed(Conn())
+    assert ok and "à jour" in msg

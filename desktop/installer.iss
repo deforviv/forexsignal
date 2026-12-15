@@ -1,5 +1,5 @@
 #define MyAppName "Forex Signal Intelligence"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Forex Signal Intelligence"
 #define MyAppExeName "ForexSignalIntelligence.exe"
 

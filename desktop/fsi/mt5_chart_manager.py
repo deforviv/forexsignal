@@ -103,28 +103,36 @@ class ChartBridge:
         return self.send(["CMD=PING", "ID=ping"], 5)[0]
 
     # --- dessin / capture --------------------------------------------------------
-    def draw_and_capture(self, sig: Signal, phase: str, dest: Path) -> tuple[bool, str]:
-        """phase = 'before' | 'after'. Ecrit la capture reelle MT5 dans `dest` (PNG)."""
-        objs = list(sig.analysis.get("draw", []))
-        if phase == "after":
-            objs += self._after_objects(sig)
-        shot_rel = f"FSI\\shots\\{sig.id}_{phase}.png"
-        lines = ["CMD=DRAW", f"ID={ascii_clean(sig.id)}", f"SYMBOL={sig.symbol}", f"TF={sig.chart_tf}",
-                 f"SHOT={shot_rel}", f"W={self.s.screenshot_width}", f"H={self.s.screenshot_height}"]
+    def draw_objects(self, sig_id: str, symbol: str, tf: str, objs: list, shot: bool = False, dest: Optional[Path] = None,
+                     phase: str = "before") -> tuple[bool, str, bool]:
+        """Envoie le plan de dessin a l'EA. Retourne (succes, message, dessin_effectue). La capture est optionnelle et independante du dessin."""
+        shot_name = f"{sig_id}_{phase}.png"
+        shot_rel = "FSI\\shots\\" + shot_name if shot else ""
+        lines = ["CMD=DRAW", f"ID={ascii_clean(sig_id)}", f"SYMBOL={symbol}", f"TF={tf}", f"SHOT={shot_rel}",
+                 f"W={self.s.screenshot_width}", f"H={self.s.screenshot_height}"]
         lines += [build_obj_line(o) for o in objs]
         ok, msg = self.send(lines)
         if not ok:
-            return False, msg
-        src = (self.data_files_dir() or Path(".")) / "FSI" / "shots" / f"{sig.id}_{phase}.png"
+            return False, msg, False
+        if not shot:
+            return True, "tracés envoyés à MT5", True
+        src = (self.data_files_dir() or Path(".")) / "FSI" / "shots" / shot_name
         for _ in range(40):  # le fichier peut apparaitre un court instant apres la reponse
             if png_ok(src):
                 break
             time.sleep(0.25)
         if not png_ok(src):
-            return False, f"capture introuvable ou invalide : {src}"
+            return False, f"capture introuvable ou invalide : {src}", True
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(src.read_bytes())
-        return True, str(dest)
+        return True, str(dest), True
+
+    def draw_and_capture(self, sig: Signal, phase: str, dest: Path, want_shot: bool = True) -> tuple[bool, str, bool]:
+        """phase = 'before' | 'after'. Dessine TOUJOURS ; la capture MT5 reelle n'est prise que si want_shot."""
+        objs = list(sig.analysis.get("draw", []))
+        if phase == "after":
+            objs += self._after_objects(sig)
+        return self.draw_objects(sig.id, sig.symbol, sig.chart_tf, objs, want_shot, dest, phase)
 
     @staticmethod
     def _after_objects(sig: Signal) -> list[dict]:

@@ -227,7 +227,7 @@ class SettingsDialog(QDialog):
         terminal_row.addWidget(browse)
         form.addRow("Terminal MT5", terminal_row)
         self.score = QSlider(Qt.Horizontal)
-        self.score.setRange(75, 95)
+        self.score.setRange(65, 95)
         self.score.setValue(int(settings.publish_threshold))
         self.score_value = QLabel(str(self.score.value()))
         self.score.valueChanged.connect(lambda v: self.score_value.setText(f"{v}/100"))
@@ -256,6 +256,10 @@ class SettingsDialog(QDialog):
         ea = QPushButton("Installer / mettre à jour FSI_Bridge dans MT5")
         ea.clicked.connect(self._install_ea)
         root.addWidget(ea)
+        test = QPushButton("Tester les tracés sur MT5")
+        test.setToolTip("Dessine une zone, un SL et un TP de TEST sur EURUSD M15 pour vérifier que l'EA fonctionne.")
+        test.clicked.connect(self._test_draw)
+        root.addWidget(test)
         note = label(
             "Sécurité : lecture seule. Aucun identifiant ni mot de passe n'est demandé ou stocké. "
             "L'application ne contient aucun appel d'ouverture, modification ou fermeture d'ordre.",
@@ -292,6 +296,10 @@ class SettingsDialog(QDialog):
         QMessageBox.information(self, "Enregistré", "Les paramètres sont enregistrés. Le chemin MT5 sera appliqué au prochain démarrage.")
         self.accept()
 
+    def _test_draw(self):
+        self.engine.request_draw_test()
+        QMessageBox.information(self, "Test des tracés", "Test envoyé. Le résultat s'affiche dans quelques secondes.")
+
     def _install_ea(self):
         ok, msg = install_ea(self.engine.conn)
         (QMessageBox.information if ok else QMessageBox.warning)(self, "FSI_Bridge", msg)
@@ -326,6 +334,7 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll)
         self.timer.start(700)
+        self._tick = 0
         self._refresh()
 
     def _top(self):
@@ -385,10 +394,11 @@ class MainWindow(QMainWindow):
         summary = QFrame()
         summary.setObjectName("metric")
         sh = QHBoxLayout(summary)
-        active, pending, cycle, threshold = QLabel("Actives\n0"), QLabel("En attente\n0"), QLabel("Dernier cycle\n—"), QLabel(f"Seuil\n{self.s.publish_threshold:.0f}/100")
-        for w in (active, pending, cycle, threshold):
+        active, pending, cycle, threshold = QLabel("Actives\n0"), QLabel("En attente\n0"), QLabel("Dernière analyse\n—"), QLabel(f"Seuil\n{self.s.publish_threshold:.0f}/100")
+        best = QLabel("Meilleure confluence\n—")
+        for w in (active, pending, cycle, best, threshold):
             sh.addWidget(w)
-        summary._labels = (active, pending, cycle, threshold)  # type: ignore[attr-defined]
+        summary._labels = (active, pending, cycle, threshold, best)  # type: ignore[attr-defined]
         lay.addWidget(summary)
         lst = QListWidget()
         lay.addWidget(lst, 1)
@@ -411,7 +421,12 @@ class MainWindow(QMainWindow):
                 refresh = True
             if ev[0] == "status":
                 self._status(ev[1])
-        if refresh:
+            if ev[0] == "ea_install" and "déjà" not in ev[2]:
+                (QMessageBox.information if ev[1] else QMessageBox.warning)(self, "Expert Advisor FSI_Bridge", ev[2])
+            if ev[0] == "draw_test":
+                (QMessageBox.information if ev[1] else QMessageBox.warning)(self, "Test des tracés MT5", ev[2])
+        self._tick += 1
+        if refresh or self._tick % 7 == 0:  # filet de securite : rafraichit aussi toutes les ~5 s meme sans evenement
             self._refresh()
 
     def _status(self, st):
@@ -427,7 +442,7 @@ class MainWindow(QMainWindow):
         self.side_status.setText(
             f"Base locale  •  {self.db.count('signals')} signaux\n"
             f"Symboles Forex  •  {st['symbols']}\n"
-            f"Prochaine analyse  •  {st['next_cycle'] or 'après connexion'}"
+            f"Analyse  •  {st['next_cycle'] or 'après connexion'}"
         )
 
     def _refresh(self):
@@ -436,10 +451,12 @@ class MainWindow(QMainWindow):
         self._fill(self.hist_list, hist)
         st = self.engine.get_status()
         for page in (self.pos_page, self.hist_page):
-            a, p, c, th = page._summary._labels  # type: ignore[attr-defined]
+            a, p, c, th, bst = page._summary._labels  # type: ignore[attr-defined]
             a.setText(f"Positions actives\n{sum(s.status == 'POSITION ACTIVE' for s in opens)}")
             p.setText(f"En attente\n{sum(s.status == 'EN ATTENTE' for s in opens)}")
-            c.setText(f"Dernier cycle\n{st['last_cycle'] or '—'}")
+            c.setText(f"Dernière analyse\n{st['last_cycle'] or '—'}")
+            b = st.get("best")
+            bst.setText(f"Meilleure confluence\n{b[0]} {b[1]:.0f}/100" if b and b[1] else "Meilleure confluence\n—")
             th.setText(f"Seuil minimum\n{self.s.publish_threshold:.0f}/100")
 
     def _fill(self, lst, signals):

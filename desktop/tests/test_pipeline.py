@@ -18,7 +18,7 @@ from fsi.risk_engine import rr_ratio
 from fsi.screenshot_manager import ScreenshotManager
 from fsi.trade_monitor import TradeMonitor
 
-from synth import FakeProvider
+from synth import FakeProvider, fake_ea
 
 
 @pytest.fixture(scope="module")
@@ -112,28 +112,6 @@ class FakeConn:
 
     def terminal_info(self):
         return {"common_path": str(self.root / "common"), "data_path": str(self.root / "data")}
-
-
-def fake_ea(root: Path, stop: threading.Event, fail=False):
-    common = root / "common" / "Files" / "FSI"
-    shots = root / "data" / "MQL5" / "Files" / "FSI" / "shots"
-    (common / "cmd").mkdir(parents=True, exist_ok=True)
-    (common / "res").mkdir(parents=True, exist_ok=True)
-    shots.mkdir(parents=True, exist_ok=True)
-    while not stop.is_set():
-        (common / "heartbeat.txt").write_text("ok|1.00|0")
-        for f in (common / "cmd").glob("*.cmd"):
-            kv = dict(line.split("=", 1) for line in f.read_text().splitlines() if "=" in line and not line.startswith("OBJ="))
-            objs = [line for line in f.read_text().splitlines() if line.startswith("OBJ=")]
-            f.unlink()
-            if kv.get("CMD") == "DRAW" and not fail:
-                assert objs and all(len(o[4:].split("|")) == 8 for o in objs)
-                name = Path(kv["SHOT"].replace("\\", "/")).name
-                (shots / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 6000)
-                (common / "res" / f"{kv['RID']}.res").write_text("OK|" + kv["SHOT"])
-            else:
-                (common / "res" / f"{kv['RID']}.res").write_text("ERR|simule" if kv.get("CMD") == "DRAW" else "OK|pong")
-        time.sleep(0.05)
 
 
 def test_bridge_screenshots_before_and_after_with_fake_ea(tmp_path):

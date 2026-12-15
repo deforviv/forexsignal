@@ -70,6 +70,16 @@ def _recent_event(td: TFData, d: int, bars: int) -> bool:
 class SignalAnalyzer:
     def __init__(self, settings: Settings):
         self.s = settings
+        self._cache: dict = {}  # (symbole, tf) -> (cle, TFData) : on ne recalcule un timeframe que lorsqu'une nouvelle bougie cloture
+
+    def _tfdata(self, symbol: str, tf: str, df: pd.DataFrame) -> "TFData":
+        key = (str(df["time"].iloc[-1]), len(df), float(df["close"].iloc[-1]))
+        hit = self._cache.get((symbol, tf))
+        if hit and hit[0] == key:
+            return hit[1]
+        td = TFData(df)
+        self._cache[(symbol, tf)] = (key, td)
+        return td
 
     def analyze(self, spec: SymbolSpec, frames: dict, bid: float, ask: float, now_server: datetime,
                 created_bar: Optional[datetime] = None) -> Analysis:
@@ -79,7 +89,7 @@ class SignalAnalyzer:
                 res.reasons.append(f"historique {tf} insuffisant")
                 return res
         try:
-            T = {tf: TFData(frames[tf].tail(WINDOW[tf])) for tf in MIN_BARS}
+            T = {tf: self._tfdata(spec.name, tf, frames[tf].tail(WINDOW[tf])) for tf in MIN_BARS}
         except Exception as e:  # noqa: BLE001 - une paire defaillante ne doit pas bloquer le cycle
             res.reasons.append(f"erreur calcul: {e}")
             log.exception("analyse %s", spec.name)
@@ -226,8 +236,11 @@ class SignalAnalyzer:
             "pullback": (pdz["zone"] == "DISCOUNT" and d > 0) or (pdz["zone"] == "PREMIUM" and d < 0),
             "sweep": bool(sweep_aligned),
             "target_liquidity": bool(targets),
+            "target_equal": any(abs(x["price"] - main) <= 0.1 * atr15 for x in (liq["equal_highs"] if d > 0 else liq["equal_lows"])),
+            "zone_touches": int(z.touches),
+            "second_zone": 1.0 if (ob and fvg) else 0.0,
             "inducement": smc.inducement(m15.df, d),
-            "ob": any(u[0].kind == "OB" for u in usable) and z.kind == "OB",
+            "ob": z.kind == "OB",
             "fvg": fvg,
             "ob_fvg_overlap": overlap,
             "sr_touches": sr_touch,
@@ -245,7 +258,7 @@ class SignalAnalyzer:
             "rr": rr,
         }
         sc = ce.score_setup(facts, d)
-        for k in ("sweep", "target_liquidity", "inducement", "ob", "fvg", "ob_fvg_overlap", "sr_blocked", "confirmed", "m5_shift", "m15_aligned", "pullback"):
+        for k in ("sweep", "target_liquidity", "target_equal", "inducement", "ob", "fvg", "ob_fvg_overlap", "sr_blocked", "confirmed", "m5_shift", "m15_aligned", "pullback"):
             facts[k] = bool(facts[k])
         strategies = ["Smart Money Concepts"] + (["Price Action"] if (confirmed or br["retest"] == d or br["fakeout"] == d) else []) \
             + (["Figures chartistes"] if pat_ok else []) + ["Indicateurs techniques"]

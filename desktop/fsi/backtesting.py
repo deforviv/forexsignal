@@ -29,7 +29,7 @@ class BTParams:
     start: datetime
     end: datetime
     step_minutes: int = 60
-    min_score: float = 75.0  # on collecte des 75 : le seuil de publication est applique apres coup
+    min_score: float = 65.0  # on collecte des 65 : le seuil de publication est applique apres coup
     commission_points: float = 0.0  # cout aller-retour en points
     swap_points_per_day: float = 0.0
     slippage_points: float = 0.0
@@ -105,6 +105,7 @@ class Backtester:
     def __init__(self, provider, settings):
         self.provider = provider
         self.s = replace(settings)  # copie : le backtest ne modifie jamais les reglages de l'utilisateur
+        self.pub_threshold = settings.publish_threshold
         self.analyzer = SignalAnalyzer(self.s)
 
     def load(self, spec: SymbolSpec, p: BTParams) -> Optional[dict]:
@@ -194,7 +195,7 @@ class Backtester:
             if progress:
                 progress(f"Backtest {spec.pair}...")
             all_trades += self.run_symbol(spec, p, progress)
-        threshold = self.s.publish_threshold if self.s.publish_threshold > p.min_score else 85.0
+        threshold = max(self.pub_threshold, p.min_score)
         pub = [t for t in all_trades if t["score"] >= threshold]
         rep = {"params": {"start": str(p.start), "end": str(p.end), "step_minutes": p.step_minutes, "commission_points": p.commission_points,
                           "swap_points_per_day": p.swap_points_per_day, "slippage_points": p.slippage_points, "publication_threshold": threshold},

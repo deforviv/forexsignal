@@ -12,6 +12,7 @@ from .config import Paths, Settings
 from .database import Database, now_iso
 from .market_scanner import MarketScanner
 from .broker import detect_broker
+from .ea_installer import ensure_installed
 from .models import Signal
 from .mt5_chart_manager import ChartBridge
 from .mt5_connector import MT5Connector, mt5_available
@@ -38,6 +39,7 @@ class Engine:
                        "last_cycle": "", "next_cycle": "", "analysing": False, "best": None}
         self._status_lock = threading.Lock()
         self.force_cycle = threading.Event()
+        self._ea_checked = False
 
     # --- cycle de vie ------------------------------------------------------
     def start(self) -> None:
@@ -64,9 +66,11 @@ class Engine:
 
     # --- boucles -----------------------------------------------------------
     def _supervisor(self) -> None:
+        """Analyse EN CONTINU : un passage complet, une courte pause, puis le suivant (plus d'attente de 5 minutes).
+        Un signal est publie des que les analyses le valident."""
         backoff = 3.0
-        next_run = 0.0
         while not self._stop.is_set():
+            pause = max(1.0, float(self.s.scan_pause_seconds))
             try:
                 if not self.conn.ensure_connected():
                     msg = self.conn.last_error or "MetaTrader 5 introuvable"
@@ -76,22 +80,34 @@ class Engine:
                     continue
                 backoff = 3.0
                 ea = self.bridge.ea_alive()
-                self._set(mt5=True, account=self.conn.account_info(), ea=ea,
-                          message="Connecté à MT5" + ("" if ea else " — Expert Advisor FSI_Bridge non détecté (tracés et captures indisponibles)"))
-                now = time.time()
-                if now >= next_run or self.force_cycle.is_set():
-                    self.force_cycle.clear()
-                    self._run_cycle()
-                    cs = max(60, int(self.s.cycle_seconds))
-                    next_run = (int(time.time() // cs) + 1) * cs + 3  # aligne sur la cloture des bougies M5
-                    self._set(next_cycle=datetime.fromtimestamp(next_run).strftime("%H:%M:%S"))
+                self._set(mt5=True, account=self.conn.account_info(), ea=ea, next_cycle="en continu",
+                          message="Connecté à MT5 — analyse en continu" + ("" if ea else " — Expert Advisor FSI_Bridge non détecté (tracés et captures indisponibles)"))
+                if not self._ea_checked:
+                    self._ea_checked = True
+                    threading.Thread(target=self._install_ea_bg, name="fsi-ea-install", daemon=True).start()
+                stats = self._run_cycle()
+                if stats["note"].startswith("Marché"):
+                    pause = 20.0  # marche ferme : inutile de solliciter MT5 en boucle
             except Exception as e:  # noqa: BLE001
                 log.exception("supervisor")
                 self.db.log_error("supervisor", str(e))
                 self._set(message=f"Erreur interne : {e}")
-            self._stop.wait(2.0)
+                pause = 5.0
+            self.force_cycle.wait(pause)
+            self.force_cycle.clear()
 
-    def _run_cycle(self) -> None:
+    def _install_ea_bg(self) -> None:
+        """Copie et compile FSI_Bridge dans MT5 en arriere-plan (une fois par session)."""
+        try:
+            ok, msg = ensure_installed(self.conn)
+            log.info("EA : %s", msg.replace("\n", " "))
+            if not ok:
+                self.db.log_error("ea_install", msg)
+            self.events.put(("ea_install", ok, msg))
+        except Exception as e:  # noqa: BLE001
+            self.db.log_error("ea_install", str(e))
+
+    def _run_cycle(self) -> dict:
         self._set(analysing=True)
         stats = {"symbols": 0, "analysed": 0, "skipped": 0, "published": 0, "best": None, "new": [], "note": ""}
         try:
@@ -104,11 +120,12 @@ class Engine:
             self._set(analysing=False)
         self._set(last_cycle=datetime.now().strftime("%H:%M:%S"), symbols=stats["symbols"], best=stats["best"],
                   market_open=not stats["note"].startswith("Marché"), message=stats["note"] or self.status["message"])
-        self.events.put(("cycle", stats))
+        if stats["new"] or stats["note"]:
+            self.events.put(("cycle", stats))
         for sig in stats["new"]:
             self.events.put(("signal", sig.id))
-            if self.s.screenshots_enabled:
-                self._captures.put((sig.id, "before", 0))
+            self._captures.put((sig.id, "before", 0))  # tracés MT5 toujours ; capture reelle si activee
+        return stats
 
     def _monitor_loop(self) -> None:
         while not self._stop.is_set():
@@ -122,7 +139,7 @@ class Engine:
 
     def _on_closed(self, sig: Signal) -> None:
         self.events.put(("signal", sig.id))
-        if self.s.screenshots_enabled and sig.status != "ANNULÉ" and sig.before_shot:
+        if sig.status != "ANNULÉ" and sig.analysis.get("drawn"):
             self._captures.put((sig.id, "after", 0))
 
     def _capture_loop(self) -> None:
@@ -130,6 +147,10 @@ class Engine:
             try:
                 sid, phase, attempt = self._captures.get(timeout=1.0)
             except queue.Empty:
+                continue
+            if sid == "__test__":
+                ok, msg = self._draw_test()
+                self.events.put(("draw_test", ok, msg))
                 continue
             sig = self.db.get_signal(sid)
             if not sig:
@@ -139,6 +160,40 @@ class Engine:
                 time.sleep(5)
                 self._captures.put((sid, phase, attempt + 1))
             self.events.put(("signal", sid))
+
+    def request_draw_test(self) -> None:
+        self._captures.put(("__test__", "test", 0))
+
+    def _draw_test(self) -> tuple[bool, str]:
+        """Dessin de verification (clairement etiquete TEST) sur un graphique MT5 : confirme que l'EA, les droits et l'affichage fonctionnent."""
+        if not self.conn.is_connected():
+            return False, "MT5 n'est pas connecté."
+        if not self.bridge.ea_alive():
+            return False, ("L'Expert Advisor FSI_Bridge n'est pas actif.\n\n1) Paramètres → « Installer / mettre à jour FSI_Bridge ».\n"
+                           "2) MT5 → Navigateur → Expert Advisors → ForexSignalIntelligence → glisser FSI_Bridge sur un graphique.\n"
+                           "3) Vérifier le bouton « Algo Trading » (vert) et l'onglet Experts.")
+        specs = self.conn.symbols(self.s.include_exotics, self.s.excluded_symbols)
+        if not specs:
+            return False, "Aucune paire Forex détectée."
+        spec = next((x for x in specs if x.pair == "EURUSD"), specs[0])
+        df = self.conn.rates(spec.name, "M15", 120)
+        if df is None or len(df) < 40:
+            return False, f"Pas de bougies M15 pour {spec.name}."
+        last = df.iloc[-1]
+        price = float(last["close"])
+        atr = float((df["high"] - df["low"]).tail(14).mean())
+        t_last, t_start = df["time"].iloc[-1], df["time"].iloc[-30]
+        t_end = t_last + (t_last - df["time"].iloc[-2]) * 20
+        objs = [
+            {"kind": "RECT", "key": "zone", "t1": str(t_start), "p1": price + 0.5 * atr, "t2": str(t_end), "p2": price - 0.5 * atr, "color": "58A6FF", "label": "TEST FSI - zone d'entree"},
+            {"kind": "HLINE", "key": "sl", "t1": str(t_start), "p1": price - 2 * atr, "t2": str(t_end), "p2": price - 2 * atr, "color": "F85149", "label": "TEST SL"},
+            {"kind": "HLINE", "key": "tp1", "t1": str(t_start), "p1": price + 3 * atr, "t2": str(t_end), "p2": price + 3 * atr, "color": "3FB950", "label": "TEST TP"},
+            {"kind": "TEXT", "key": "label", "t1": str(t_last), "p1": price + 0.7 * atr, "t2": "", "p2": 0.0, "color": "3FB950", "label": "TEST TRACES FSI (aucun signal)"},
+        ]
+        ok, msg, _ = self.bridge.draw_objects("FSI-TEST", spec.name, "M15", objs)
+        if ok:
+            return True, f"Tracés de test envoyés : ouvrez le graphique {spec.name} M15 dans MT5 (objets préfixés FSI_FSI-TEST_)."
+        return False, f"Échec : {msg}"
 
     def retry_capture(self, sid: str, phase: str) -> None:
         self._captures.put((sid, phase, 0))
