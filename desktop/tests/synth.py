@@ -102,7 +102,7 @@ def fake_ea(root: Path, stop, fail=False):
     (common / "res").mkdir(parents=True, exist_ok=True)
     shots.mkdir(parents=True, exist_ok=True)
     while not stop.is_set():
-        (common / "heartbeat.txt").write_text("ok|1.00|0")
+        (common / "heartbeat.txt").write_text("ok|1.20|0|seen=0|last=-")
         for f in (common / "cmd").glob("*.cmd"):
             kv = dict(line.split("=", 1) for line in f.read_text().splitlines() if "=" in line and not line.startswith("OBJ="))
             objs = [line for line in f.read_text().splitlines() if line.startswith("OBJ=")]

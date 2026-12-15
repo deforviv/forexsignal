@@ -145,7 +145,7 @@ class SignalAnalyzer:
         for z, tf in zones:
             inside = z.low - 1e-12 <= price <= z.high + 1e-12
             dist = (price - z.high) if d > 0 else (z.low - price)  # >0 : zone encore a atteindre
-            if inside or (0 < dist <= 0.8 * atr15):
+            if inside or (0 < dist <= 1.5 * atr15):  # entree sur zone : l'ordre theorique attend le retour du prix
                 usable.append((z, tf, inside, dist))
         if not usable:
             res.reasons.append(f"{name}: aucune zone OB/FVG exploitable proche du prix")

@@ -182,3 +182,50 @@ def test_pipeline_with_second_resolution_timestamps_like_mt5_on_pandas3(tmp_path
     from fsi.market_data import epoch
     assert epoch("2025-01-01") == 1735689600
     assert epoch(__import__("pandas").Timestamp("2025-01-01").as_unit("s")) == 1735689600
+
+
+def test_bridge_timeout_messages_are_specific(tmp_path):
+    """EA vivant (heartbeat) mais : (1) ne lit jamais la commande, (2) lit sans repondre -> messages differents et actionnables."""
+    s = Settings()
+    s.bridge_timeout_seconds = 1.5
+    common = tmp_path / "common" / "Files" / "FSI"
+    common.mkdir(parents=True)
+    hb = common / "heartbeat.txt"
+    hb.write_text("ok|1.10|0|seen=3|last=DRAW EURUSD M15 -> OK")
+    bridge = ChartBridge(FakeConn(tmp_path), s)
+    ok, msg = bridge.send(["CMD=PING", "ID=x"])
+    assert not ok and "ne lit pas les commandes" in msg and "1.10" in msg and "reinstallez" in msg.lower()
+    assert not (common / "cmd" / "inbox.cmd").exists()  # pas de commande orpheline
+
+    stop = threading.Event()
+
+    def eat_only():  # lit et supprime la commande sans repondre
+        while not stop.is_set():
+            hb.write_text("ok|1.20|0|seen=1|last=-")
+            f = common / "cmd" / "inbox.cmd"
+            if f.exists():
+                f.unlink()
+            time.sleep(0.05)
+
+    th = threading.Thread(target=eat_only, daemon=True)
+    th.start()
+    time.sleep(0.2)
+    ok, msg = bridge.send(["CMD=PING", "ID=x"])
+    stop.set()
+    assert not ok and "n'a pas repondu" in msg
+
+
+def test_commands_are_serialized_through_single_mailbox(tmp_path):
+    s = Settings()
+    s.bridge_timeout_seconds = 10
+    stop = threading.Event()
+    th = threading.Thread(target=fake_ea, args=(tmp_path, stop), daemon=True)
+    th.start()
+    time.sleep(0.3)
+    bridge = ChartBridge(FakeConn(tmp_path), s)
+    results = []
+    ts = [threading.Thread(target=lambda: results.append(bridge.send(["CMD=PING", "ID=p"])[0])) for _ in range(4)]
+    [t.start() for t in ts]
+    [t.join(20) for t in ts]
+    stop.set()
+    assert results == [True] * 4

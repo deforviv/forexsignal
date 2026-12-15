@@ -42,6 +42,7 @@ def install_ea(connector) -> tuple[bool, str]:
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / source.name
     shutil.copy2(source, dest)
+    dest.with_suffix(".ex5").unlink(missing_ok=True)  # jamais de binaire perime : si la compilation echoue on le voit
     # MetaEditor est généralement à côté de terminal64.exe.
     candidates = []
     if terminal_path:
@@ -80,7 +81,8 @@ def ensure_installed(connector) -> tuple[bool, str]:
     src = resource_path("mql5/FSI_Bridge.mq5")
     dest = Path(data_path) / "MQL5" / "Experts" / "ForexSignalIntelligence" / "FSI_Bridge.mq5"
     try:
-        if dest.exists() and dest.with_suffix(".ex5").exists() and dest.read_bytes() == src.read_bytes():
+        ex5 = dest.with_suffix(".ex5")
+        if dest.exists() and ex5.exists() and dest.read_bytes() == src.read_bytes() and ex5.stat().st_mtime >= dest.stat().st_mtime:
             return True, "EA FSI_Bridge déjà installé et à jour"
     except OSError:
         pass

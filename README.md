@@ -31,6 +31,13 @@ Voir `desktop/README.md` (`desktop\build_windows.bat`).
 - Les tracés MT5 sont envoyés pour **chaque** signal, même si les captures sont désactivées. Le bouton **⚙ → Tester les tracés sur MT5** dessine une zone/SL/TP de TEST sur EURUSD M15 pour vérifier l'EA sans attendre un signal.
 - À la première connexion, l'EA `FSI_Bridge` est copié et compilé automatiquement dans MT5. Il reste à le **glisser une fois sur un graphique** et à activer *Algo Trading*.
 
+## Si « Tester les tracés sur MT5 » échoue (v1.2)
+Le message indique la cause exacte :
+- **EA inactif** : glissez `FSI_Bridge` sur un graphique MT5 et activez *Algo Trading*.
+- **Version EA obsolète / « ne lit pas les commandes »** : ⚙ → *Installer / mettre à jour FSI_Bridge*, puis dans MT5 **retirez FSI_Bridge du graphique** (clic droit → Expert Advisors → Supprimer) et **rattachez-le**. Si la compilation automatique échoue : MT5 → F4 (MetaEditor) → ouvrir `FSI_Bridge.mq5` → F7.
+- **« a lu la commande mais n'a pas répondu »** : ouvrez l'onglet *Experts* de MT5 et lisez les lignes `FSI_Bridge:`.
+Le bouton ⚙ → *Copier le rapport de diagnostic* fournit l'état complet (MT5, EA, motifs de rejet des signaux, erreurs).
+
 ## Où sont mes données ?
 `Documents\ForexSignalIntelligence\` : `Database\fsi.db` (+ sauvegardes), `Screenshots\Before|After`, `Signals\Active|Completed`, `Logs\fsi.log`, `settings.json`.
 

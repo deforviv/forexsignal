@@ -4,18 +4,25 @@
 //| N'ouvre, ne modifie et ne ferme AUCUN ordre ni position.         |
 //+------------------------------------------------------------------+
 #property copyright "Forex Signal Intelligence"
-#property version   "1.10"
+#property version   "1.20"
 #property strict
 
-input int    TimerMs = 400;        // frequence de lecture des commandes
+#define FSI_VERSION "1.20"
+
+input int    TimerMs = 300;        // frequence de lecture des commandes
 input string Prefix  = "FSI_";     // prefixe de TOUS les objets crees (les objets de l'utilisateur ne sont jamais touches)
 
+string   g_inbox    = "FSI\\cmd\\inbox.cmd";   // boite aux lettres unique ecrite par l'application
 datetime g_lastBeat = 0;
+int      g_seen     = 0;                        // commandes lues
+string   g_last     = "aucune";                 // derniere action (diagnostic)
+int      g_failOpen = 0;
 
 // Declarations anticipees (compatibilite de toutes les versions du compilateur MQL5)
 void   Heartbeat();
 void   ProcessCommands();
-void   HandleFile(string fname);
+bool   ReadAll(string path, string &content);
+void   HandleCommand(string content);
 string DoDraw(string id, string symbol, string tf, string shot, int w, int ht, string &objs[], int nobj);
 string DoClean(string id);
 void   DrawObject(long cid, string id, string line);
@@ -30,7 +37,7 @@ int OnInit()
    FolderCreate("FSI\\shots");
    EventSetMillisecondTimer(TimerMs);
    Heartbeat();
-   Print("FSI_Bridge actif - en attente des commandes de Forex Signal Intelligence");
+   Print("FSI_Bridge v", FSI_VERSION, " actif - boite aux lettres : Common\\Files\\", g_inbox);
    return(INIT_SUCCEEDED);
   }
 //+------------------------------------------------------------------+
@@ -43,8 +50,8 @@ void OnDeinit(const int reason)
 //+------------------------------------------------------------------+
 void OnTimer()
   {
-   if(TimeLocal() != g_lastBeat) { g_lastBeat = TimeLocal(); Heartbeat(); }
    ProcessCommands();
+   if(TimeLocal() != g_lastBeat) { g_lastBeat = TimeLocal(); Heartbeat(); }
   }
 //+------------------------------------------------------------------+
 void OnTick() { }
@@ -53,45 +60,60 @@ void Heartbeat()
   {
    int h = FileOpen("FSI\\heartbeat.txt", FILE_WRITE|FILE_TXT|FILE_ANSI|FILE_COMMON|FILE_SHARE_READ|FILE_SHARE_WRITE);
    if(h == INVALID_HANDLE) return;
-   FileWriteString(h, "ok|1.10|" + (string)(long)TimeLocal());
+   FileWriteString(h, "ok|" + FSI_VERSION + "|" + (string)(long)TimeLocal() + "|seen=" + (string)g_seen + "|last=" + g_last);
    FileClose(h);
+  }
+//+------------------------------------------------------------------+
+// Lecture binaire du fichier complet : evite toute subtilite des modes texte/ANSI.
+bool ReadAll(string path, string &content)
+  {
+   int h = FileOpen(path, FILE_READ|FILE_BIN|FILE_COMMON|FILE_SHARE_READ|FILE_SHARE_WRITE);
+   if(h == INVALID_HANDLE) return false;
+   int size = (int)FileSize(h);
+   uchar buf[];
+   if(size > 0)
+     {
+      ArrayResize(buf, size);
+      FileReadArray(h, buf, 0, size);
+     }
+   FileClose(h);
+   content = (size > 0) ? CharArrayToString(buf, 0, size, CP_ACP) : "";
+   return true;
   }
 //+------------------------------------------------------------------+
 void ProcessCommands()
   {
-   string names[];
-   int count = 0;
-   string fname;
-   long fh = FileFindFirst("FSI\\cmd\\*.cmd", fname, FILE_COMMON);
-   if(fh == INVALID_HANDLE) return;
-   do
+   if(!FileIsExist(g_inbox, FILE_COMMON)) { g_failOpen = 0; return; }
+   string content;
+   if(!ReadAll(g_inbox, content))
      {
-      ArrayResize(names, count + 1);
-      names[count++] = fname;
+      g_failOpen++;
+      g_last = "lecture impossible err=" + (string)GetLastError();
+      if(g_failOpen > 20) { FileDelete(g_inbox, FILE_COMMON); g_failOpen = 0; }   // fichier bloque : on le purge
+      return;
      }
-   while(FileFindNext(fh, fname));
-   FileFindClose(fh);
-   for(int i = 0; i < count; i++)
-      HandleFile(names[i]);
+   g_failOpen = 0;
+   FileDelete(g_inbox, FILE_COMMON);   // libere la boite aux lettres avant le traitement (peut etre long)
+   g_seen++;
+   HandleCommand(content);
   }
 //+------------------------------------------------------------------+
-void HandleFile(string fname)
+void HandleCommand(string content)
   {
-   string path = "FSI\\cmd\\" + fname;
-   int h = FileOpen(path, FILE_READ|FILE_TXT|FILE_ANSI|FILE_COMMON|FILE_SHARE_READ|FILE_SHARE_WRITE);
-   if(h == INVALID_HANDLE) return; // fichier encore en cours d'ecriture : on reessaiera au prochain tick
    string cmd = "", id = "", rid = "", symbol = "", tf = "", shot = "";
    int w = 1600, ht = 900;
    string objs[];
    int nobj = 0;
-   while(!FileIsEnding(h))
+   string lines[];
+   int nl = StringSplit(content, '\n', lines);
+   for(int i = 0; i < nl; i++)
      {
-      string line = FileReadString(h);
+      string line = lines[i];
+      StringReplace(line, "\r", "");
       int eq = StringFind(line, "=");
       if(eq < 1) continue;
       string k = StringSubstr(line, 0, eq);
       string v = StringSubstr(line, eq + 1);
-      StringTrimRight(v);
       if(k == "CMD") cmd = v;
       else if(k == "ID") id = v;
       else if(k == "RID") rid = v;
@@ -102,16 +124,17 @@ void HandleFile(string fname)
       else if(k == "H") ht = (int)StringToInteger(v);
       else if(k == "OBJ") { ArrayResize(objs, nobj + 1); objs[nobj++] = v; }
      }
-   FileClose(h);
-   FileDelete(path, FILE_COMMON);
    if(rid == "") rid = id;
    string result = "ERR|commande inconnue";
    if(cmd == "PING")       result = "OK|pong";
    else if(cmd == "DRAW")  result = DoDraw(id, symbol, tf, shot, w, ht, objs, nobj);
    else if(cmd == "CLEAN") result = DoClean(id);
+   g_last = cmd + " " + symbol + " " + tf + " -> " + StringSubstr(result, 0, 60);
    Print("FSI_Bridge: ", cmd, " id=", id, " ", symbol, " ", tf, " objets=", nobj, " -> ", result);
    int rh = FileOpen("FSI\\res\\" + rid + ".res", FILE_WRITE|FILE_TXT|FILE_ANSI|FILE_COMMON);
    if(rh != INVALID_HANDLE) { FileWriteString(rh, result); FileClose(rh); }
+   else Print("FSI_Bridge: impossible d'ecrire la reponse err=", GetLastError());
+   Heartbeat();
   }
 //+------------------------------------------------------------------+
 ENUM_TIMEFRAMES ParseTF(string tf)
@@ -187,7 +210,7 @@ void DrawObject(long cid, string id, string line)
    string   name = Prefix + id + "_" + key;
    if(kind == "RECT")
      {
-      if(!ObjectCreate(cid, name, OBJ_RECTANGLE, 0, t1, p1, t2, p2)) return;
+      if(!ObjectCreate(cid, name, OBJ_RECTANGLE, 0, t1, p1, t2, p2)) { Print("FSI_Bridge: ObjectCreate RECT err=", GetLastError()); return; }
       ObjectSetInteger(cid, name, OBJPROP_COLOR, clr);
       ObjectSetInteger(cid, name, OBJPROP_FILL, true);
       ObjectSetInteger(cid, name, OBJPROP_BACK, true);
@@ -202,10 +225,10 @@ void DrawObject(long cid, string id, string line)
      }
    else if(kind == "HLINE" || kind == "TREND")
      {
-      if(!ObjectCreate(cid, name, OBJ_TREND, 0, t1, p1, t2, p2)) return;
+      if(!ObjectCreate(cid, name, OBJ_TREND, 0, t1, p1, t2, p2)) { Print("FSI_Bridge: ObjectCreate LINE err=", GetLastError()); return; }
       ObjectSetInteger(cid, name, OBJPROP_COLOR, clr);
       ObjectSetInteger(cid, name, OBJPROP_WIDTH, kind == "HLINE" ? 2 : 1);
-      ObjectSetInteger(cid, name, OBJPROP_STYLE, StringFind(key, "sr") == 0 || StringFind(key, "liq") == 0 ? STYLE_DASH : STYLE_SOLID);
+      ObjectSetInteger(cid, name, OBJPROP_STYLE, (StringFind(key, "sr") == 0 || StringFind(key, "liq") == 0) ? STYLE_DASH : STYLE_SOLID);
       ObjectSetInteger(cid, name, OBJPROP_RAY_RIGHT, false);
       ObjectSetInteger(cid, name, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(cid, name, OBJPROP_HIDDEN, true);
@@ -240,8 +263,8 @@ string DoDraw(string id, string symbol, string tf, string shot, int w, int ht, s
    ENUM_TIMEFRAMES period = ParseTF(tf);
    long cid = FindOrOpenChart(symbol, period);
    if(cid <= 0) return "ERR|ouverture du graphique impossible err=" + (string)GetLastError();
-   // attendre que le graphique soit charge
-   for(int i = 0; i < 40; i++)
+   // attendre brievement que le graphique soit charge (3 s max : on dessine quand meme ensuite)
+   for(int i = 0; i < 12; i++)
      {
       if(iBars(symbol, period) > 50 && ChartGetInteger(cid, CHART_VISIBLE_BARS) > 0) break;
       Sleep(250);
@@ -250,14 +273,13 @@ string DoDraw(string id, string symbol, string tf, string shot, int w, int ht, s
    ChartSetInteger(cid, CHART_AUTOSCROLL, true);
    ChartSetInteger(cid, CHART_SHIFT, true);
    ChartSetInteger(cid, CHART_SCALE, 2);
-   ChartSetInteger(cid, CHART_SHOW_OBJECT_DESCR, false);
    ChartNavigate(cid, CHART_END, 0);
    DeleteById(cid, id);
-   for(int i = 0; i < nobj; i++)
-      DrawObject(cid, id, objs[i]);
+   for(int j = 0; j < nobj; j++)
+      DrawObject(cid, id, objs[j]);
    ChartRedraw(cid);
+   if(shot == "") return "OK|objets=" + (string)nobj;
    Sleep(400);
-   if(shot == "") return "OK|";
    ResetLastError();
    if(!ChartScreenShot(cid, shot, w, ht, ALIGN_RIGHT))
       return "ERR|ChartScreenShot a echoue err=" + (string)GetLastError();

@@ -256,6 +256,10 @@ class SettingsDialog(QDialog):
         ea = QPushButton("Installer / mettre à jour FSI_Bridge dans MT5")
         ea.clicked.connect(self._install_ea)
         root.addWidget(ea)
+        rep = QPushButton("Copier le rapport de diagnostic")
+        rep.setToolTip("Copie l'état complet (MT5, EA, analyse, erreurs) dans le presse-papiers.")
+        rep.clicked.connect(self._copy_report)
+        root.addWidget(rep)
         test = QPushButton("Tester les tracés sur MT5")
         test.setToolTip("Dessine une zone, un SL et un TP de TEST sur EURUSD M15 pour vérifier que l'EA fonctionne.")
         test.clicked.connect(self._test_draw)
@@ -295,6 +299,12 @@ class SettingsDialog(QDialog):
         self.engine.scanner.analyzer.s = self.s
         QMessageBox.information(self, "Enregistré", "Les paramètres sont enregistrés. Le chemin MT5 sera appliqué au prochain démarrage.")
         self.accept()
+
+    def _copy_report(self):
+        text = self.engine.report()
+        QApplication.clipboard().setText(text)
+        (self.paths.logs / "rapport.txt").write_text(text, encoding="utf-8")
+        QMessageBox.information(self, "Rapport copié", "Le rapport est dans le presse-papiers (et dans Logs\\rapport.txt).\n\n" + text[:900])
 
     def _test_draw(self):
         self.engine.request_draw_test()
@@ -400,6 +410,9 @@ class MainWindow(QMainWindow):
             sh.addWidget(w)
         summary._labels = (active, pending, cycle, threshold, best)  # type: ignore[attr-defined]
         lay.addWidget(summary)
+        diag = label("", "tiny")
+        lay.addWidget(diag)
+        page._diag = diag  # type: ignore[attr-defined]
         lst = QListWidget()
         lay.addWidget(lst, 1)
         page._summary = summary  # type: ignore[attr-defined]
@@ -439,6 +452,8 @@ class MainWindow(QMainWindow):
             self.connection.setObjectName("bad")
         self.connection.style().unpolish(self.connection)
         self.connection.style().polish(self.connection)
+        for page in (self.pos_page, self.hist_page):
+            page._diag.setText(st.get("diag") or st.get("message") or "")  # type: ignore[attr-defined]
         self.side_status.setText(
             f"Base locale  •  {self.db.count('signals')} signaux\n"
             f"Symboles Forex  •  {st['symbols']}\n"

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+import re
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
@@ -70,8 +72,11 @@ class MarketScanner:
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(lambda j: (j[0], self._analyse(j)), jobs))
         found: list[Signal] = []
+        why_not: Counter = Counter()
         for spec, res in results:
             stats["analysed"] += 1
+            for r in res.reasons:
+                why_not[re.sub(r"\d+(\.\d+)?", "N", re.sub(r"\([^)]*\)", "", re.sub(r"^(BUY|SELL): ", "", r))).strip()] += 1
             key = (res.best_direction, round(res.best_score), bool(res.signal))
             if (res.best_score >= 65 or res.signal) and self._logged.get(spec.name) != key:
                 self._logged[spec.name] = key
@@ -83,6 +88,7 @@ class MarketScanner:
                 stats.setdefault("top", []).append((spec.name, res.best_direction, res.best_score))
             if res.signal:
                 found.append(res.signal)
+        stats["reasons"] = why_not.most_common(4)
         for sig in sorted(found, key=lambda s: -s.score):
             ok, why = self._allowed(sig)
             if not ok:

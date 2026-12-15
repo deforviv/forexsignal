@@ -36,7 +36,7 @@ class Engine:
         self._threads: list[threading.Thread] = []
         self._captures: "queue.Queue[tuple[str, str, int]]" = queue.Queue()
         self.status = {"mt5": False, "message": "Démarrage…", "ea": False, "account": {}, "symbols": 0, "market_open": False,
-                       "last_cycle": "", "next_cycle": "", "analysing": False, "best": None}
+                       "last_cycle": "", "next_cycle": "", "analysing": False, "best": None, "diag": ""}
         self._status_lock = threading.Lock()
         self.force_cycle = threading.Event()
         self._ea_checked = False
@@ -118,7 +118,9 @@ class Engine:
             stats["note"] = f"Cycle interrompu : {exc}"
         finally:
             self._set(analysing=False)
-        self._set(last_cycle=datetime.now().strftime("%H:%M:%S"), symbols=stats["symbols"], best=stats["best"],
+        reasons = stats.get("reasons") or []
+        diag = (f"{stats['analysed']} paires analysées" + (" • rejets : " + " ; ".join(f"{t} ({n})" for t, n in reasons) if reasons else "")) if stats["analysed"] else ""
+        self._set(diag=diag, last_cycle=datetime.now().strftime("%H:%M:%S"), symbols=stats["symbols"], best=stats["best"],
                   market_open=not stats["note"].startswith("Marché"), message=stats["note"] or self.status["message"])
         if stats["new"] or stats["note"]:
             self.events.put(("cycle", stats))
@@ -160,6 +162,24 @@ class Engine:
                 time.sleep(5)
                 self._captures.put((sid, phase, attempt + 1))
             self.events.put(("signal", sid))
+
+    def report(self) -> str:
+        """Rapport de diagnostic copiable (etat MT5, EA, analyse, derniers incidents)."""
+        st = self.get_status()
+        info = self.bridge.ea_info() if self.conn.is_connected() else {}
+        errs = []
+        try:
+            with self.db._lock:
+                errs = [f"{r['ts']} {r['source']}: {r['message'][:200]}" for r in self.db._conn.execute("SELECT * FROM errors ORDER BY id DESC LIMIT 8")]
+        except Exception:  # noqa: BLE001
+            pass
+        from . import __version__
+        lines = [f"Forex Signal Intelligence v{__version__}", f"MT5 connecté : {st['mt5']}  |  compte : {st['account']}",
+                 f"Paires Forex : {st['symbols']}  |  marché ouvert : {st['market_open']}  |  dernière analyse : {st['last_cycle'] or '-'}",
+                 f"Meilleure confluence : {st['best']}  |  seuil : {self.s.publish_threshold}", f"Diagnostic : {st.get('diag') or '-'}",
+                 f"Message : {st['message']}", f"EA : {info}", f"Signaux ouverts : {len(self.db.open_signals())}  |  total : {self.db.count('signals')}",
+                 "Dernières erreurs :"] + (errs or ["  aucune"])
+        return "\n".join(lines)
 
     def request_draw_test(self) -> None:
         self._captures.put(("__test__", "test", 0))

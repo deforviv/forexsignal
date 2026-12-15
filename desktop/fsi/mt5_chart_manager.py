@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -49,9 +50,13 @@ def png_ok(path: Path) -> bool:
         return False
 
 
+EXPECTED_EA_VERSION = "1.20"
+
+
 class ChartBridge:
     def __init__(self, connector, settings):
         self.conn, self.s = connector, settings
+        self._send_lock = threading.Lock()  # une seule commande a la fois dans la boite aux lettres
 
     # --- dossiers ------------------------------------------------------------
     def common_dir(self) -> Optional[Path]:
@@ -62,15 +67,31 @@ class ChartBridge:
         p = self.conn.terminal_info().get("data_path")
         return Path(p) / "MQL5" / "Files" if p else None
 
-    def ea_alive(self, max_age: float = 6.0) -> bool:
+    def ea_info(self) -> dict:
+        """Contenu du heartbeat : {'alive', 'version', 'seen', 'last', 'age'} (alive = fichier recent)."""
         c = self.common_dir()
+        out = {"alive": False, "version": "", "seen": 0, "last": "", "age": None}
         if not c:
-            return False
+            return out
         hb = c / "heartbeat.txt"
         try:
-            return hb.read_text(errors="ignore").startswith("ok") and (time.time() - hb.stat().st_mtime) <= max_age
+            txt = hb.read_text(errors="ignore").strip()
+            age = time.time() - hb.stat().st_mtime
         except OSError:
-            return False
+            return out
+        parts = txt.split("|")
+        out["age"] = age
+        out["alive"] = txt.startswith("ok") and age <= 8.0
+        out["version"] = parts[1] if len(parts) > 1 else ""
+        for p in parts[2:]:
+            if p.startswith("seen="):
+                out["seen"] = int(p[5:] or 0) if p[5:].isdigit() else 0
+            elif p.startswith("last="):
+                out["last"] = p[5:]
+        return out
+
+    def ea_alive(self, max_age: float = 8.0) -> bool:
+        return self.ea_info()["alive"]
 
     # --- envoi de commandes ----------------------------------------------------
     def send(self, lines: list[str], timeout: Optional[float] = None) -> tuple[bool, str]:
@@ -79,28 +100,48 @@ class ChartBridge:
             return False, "terminal MT5 non connecte"
         if not self.ea_alive():
             return False, "Expert Advisor FSI_Bridge inactif : attachez-le a un graphique MT5 et activez le trading algorithmique"
-        (c / "cmd").mkdir(parents=True, exist_ok=True)
-        (c / "res").mkdir(parents=True, exist_ok=True)
-        rid = uuid.uuid4().hex[:12]
-        tmp, final, res = c / "cmd" / f"{rid}.tmp", c / "cmd" / f"{rid}.cmd", c / "res" / f"{rid}.res"
-        tmp.write_text("\n".join(lines + [f"RID={rid}"]) + "\n", encoding="ascii", errors="replace")
-        os.replace(tmp, final)  # publication atomique
-        deadline = time.time() + (timeout or self.s.bridge_timeout_seconds)
-        while time.time() < deadline:
-            if res.exists():
-                try:
-                    txt = res.read_text(errors="ignore").strip()
-                    res.unlink(missing_ok=True)
-                except OSError:
-                    time.sleep(0.1)
-                    continue
-                return txt.startswith("OK"), txt
-            time.sleep(0.15)
-        final.unlink(missing_ok=True)
-        return False, "delai depasse : l'EA n'a pas repondu"
+        with self._send_lock:
+            (c / "cmd").mkdir(parents=True, exist_ok=True)
+            (c / "res").mkdir(parents=True, exist_ok=True)
+            inbox, tmp = c / "cmd" / "inbox.cmd", c / "cmd" / "inbox.tmp"
+            wait_until = time.time() + 15
+            while inbox.exists() and time.time() < wait_until:  # la commande precedente doit avoir ete lue
+                time.sleep(0.1)
+            inbox.unlink(missing_ok=True)
+            rid = uuid.uuid4().hex[:12]
+            res = c / "res" / f"{rid}.res"
+            tmp.write_text("\n".join(lines + [f"RID={rid}"]) + "\n", encoding="ascii", errors="replace")
+            os.replace(tmp, inbox)  # publication atomique
+            deadline = time.time() + (timeout or self.s.bridge_timeout_seconds)
+            while time.time() < deadline:
+                if res.exists():
+                    try:
+                        txt = res.read_text(errors="ignore").strip()
+                        res.unlink(missing_ok=True)
+                    except OSError:
+                        time.sleep(0.1)
+                        continue
+                    return txt.startswith("OK"), txt
+                time.sleep(0.1)
+            consumed = not inbox.exists()
+            inbox.unlink(missing_ok=True)
+        return False, self._timeout_message(consumed)
+
+    def _timeout_message(self, consumed: bool) -> str:
+        info = self.ea_info()
+        ver = info["version"] or "inconnue"
+        outdated = ver != EXPECTED_EA_VERSION
+        if not consumed:
+            why = "L'EA est actif mais ne lit pas les commandes"
+        else:
+            why = "L'EA a lu la commande mais n'a pas repondu (graphique en cours de chargement ou bloque)"
+        hint = (f" Version EA detectee : {ver} (attendue {EXPECTED_EA_VERSION}) - reinstallez FSI_Bridge (Parametres), puis retirez-le "
+                "du graphique et rattachez-le." if outdated else
+                f" Version EA {ver}. Dernier etat EA : {info['last'] or '?'} (commandes lues : {info['seen']}). Consultez l'onglet Experts de MT5.")
+        return "delai depasse : " + why + "." + hint
 
     def ping(self) -> bool:
-        return self.send(["CMD=PING", "ID=ping"], 5)[0]
+        return self.send(["CMD=PING", "ID=ping"], 8)[0]
 
     # --- dessin / capture --------------------------------------------------------
     def draw_objects(self, sig_id: str, symbol: str, tf: str, objs: list, shot: bool = False, dest: Optional[Path] = None,

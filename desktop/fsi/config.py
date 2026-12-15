@@ -40,7 +40,7 @@ class Settings:
     slippage_points: float = 0.0
     backup_every_hours: float = 6.0
     backup_keep: int = 20
-    bridge_timeout_seconds: float = 25.0
+    bridge_timeout_seconds: float = 45.0
 
 
 class Paths:
