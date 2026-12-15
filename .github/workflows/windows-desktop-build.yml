@@ -83,8 +83,24 @@ jobs:
           path: desktop/release/ForexSignalIntelligence-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30
-      - name: Publish GitHub Release (tags v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+
+  release:
+    name: Publier la Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, portable]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Create release with installer and portable zip
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" release/ForexSignalIntelligence-Windows-x64.zip --title "Forex Signal Intelligence ${{ github.ref_name }}" --generate-notes
+          GH_REPO: ${{ github.repository }}
+        run: |
+          SETUP=$(find artifacts -name ForexSignalIntelligence-Setup.exe | head -1)
+          ZIP=$(find artifacts -name ForexSignalIntelligence-Windows-x64.zip | head -1)
+          test -f "$SETUP" && test -f "$ZIP"
+          gh release delete "${{ github.ref_name }}" --yes --cleanup-tag=false 2>/dev/null || true
+          gh release create "${{ github.ref_name }}" "$SETUP" "$ZIP" --title "Forex Signal Intelligence ${{ github.ref_name }}" \
+            --notes "Telechargez **ForexSignalIntelligence-Setup.exe** (installateur) ou **ForexSignalIntelligence-Windows-x64.zip** (portable). Procedure complete : README du depot. Lecture seule : aucune position n'est jamais ouverte, modifiee ou fermee."
